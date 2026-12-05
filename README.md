@@ -14,13 +14,13 @@ described here.
 ## Installation
 
 ```bash
-pip install git+https://github.com/fc2651/matched-randtest.git
+pip install matched-randtest
 ```
 
 For plotting:
 
 ```bash
-pip install "matched-randtest[plot]@git+https://github.com/fc2651/matched-randtest.git"
+pip install "matched-randtest[plot]"
 ```
 
 The exact statistical core has no third-party runtime dependencies.
@@ -237,6 +237,10 @@ outcomes for every participant; rejection of a sharp null is not a claim about
 the average effect or about every participant's effect direction. The global
 test assumes the global sharp null, while each conditional pairwise
 distribution does not assume that the excluded arm has no effect.
+Given the excluded arm's assignments, the remaining participants are
+uniformly randomized between the tested arms in each block. A pairwise
+p-value is therefore valid under its own sharp null. Requiring other tests
+to reject before a pairwise rejection can only reduce its probability.
 Under the stated randomization design, this fixed gatekeeping procedure
 controls strong family-wise error at alpha for these three sharp equality
 nulls: if all are true, any rejection requires a global rejection; if just one
@@ -246,9 +250,8 @@ reject. If A/B and either control comparison are true, all three are true by
 transitivity. This argument does not automatically apply to average-effect or
 directional inequality nulls. A non-rejection is not proof of no effect.
 
-The weighted-rate statistic, required positive arm sizes, conditional
-pairwise tests, and A/B gate intentionally differ from the planned raw-count
-global-null max-statistic extension described in `SPEC.md`.
+The three-arm procedure uses weighted rate contrasts, conditional pairwise
+tests, and the stated A/B gate.
 
 Participant-level CSV data can be loaded with explicit columns and the
 fixed block size and treated count declared for every block:
@@ -283,11 +286,20 @@ from matched_randtest import plot_null_distribution
 ax = plot_null_distribution(result)
 ```
 
-Run the lightweight benchmark:
+Run the lightweight two-arm and three-arm benchmarks:
 
 ```bash
 python benchmarks/benchmark.py
+python benchmarks/benchmark_three_arm.py
 ```
+
+The [benchmark report](./benchmarks/BENCHMARK_REPORT.md) records the measured
+designs, environment, runtimes, support sizes, and memory measurements where
+available. These are examples from one environment, not runtime guarantees
+or limits on supported problem sizes. DP cost depends on the design and the
+number of distinct intermediate states; support size counts states, not
+transitions. The three-arm memory figures use `tracemalloc` and do not measure
+total process memory.
 
 ## Assumptions and interpretation
 
@@ -301,3 +313,49 @@ Supported two-arm alternatives are:
 - `"decrease"`: inclusive left tail `T <= T_obs`.
 
 The result preserves integer assignment counts. `p_value` is a `fractions.Fraction`, while `p_value_float` is only a convenience conversion.
+
+Assignment counts are counts of allowed random allocations, not participant
+counts. For the two-arm test, each distribution count gives the number of
+combinations of allowed within-block assignments across the full design
+producing that total treated success count, `T`.
+The denominator is the product of `choose(n_i, m_i)` over blocks, and the
+one-sided exact p-value is the inclusive tail count divided by this
+denominator.
+
+For the three-arm global test, each joint distribution count gives the number
+of labeled block allocations producing that weighted pair of contrasts. Its
+denominator is the product of
+`choose(n_i, m_a_i) * choose(n_i - m_a_i, m_b_i)` over blocks. The global
+p-value is the inclusive upper-tail allocation count for the maximum
+contrast divided by that denominator. Pairwise tests use conditional
+allocation counts and denominators after holding the excluded arm fixed; their
+p-values are conditional sharp-null p-values and are not multiplicity
+adjusted.
+
+For the two-arm DP, `peak_dp_support_size` is the largest number of distinct
+`T` values after processing a block, and `cumulative_dp_states_visited` sums
+those support sizes across blocks. Neither diagnostic counts DP transitions.
+The benchmark reports final joint support for three-arm designs. These state
+counts are useful for describing the tested designs, but do not by themselves
+predict runtime or memory use.
+
+## Correctness checks
+
+The tests compare exact two-arm distributions and the supplied worked example
+against direct assignment enumeration. Three-arm joint and conditional
+distributions are also compared with labeled-allocation enumeration on small
+designs. The gatekeeping rule is checked over complete assignments for
+all-true and partial sharp-null configurations; these finite checks are
+sanity checks, not a proof of strong FWER control.
+
+Run the tests with Matplotlib's non-GUI backend:
+
+```powershell
+# Windows PowerShell
+$env:MPLBACKEND = "Agg"; python -m pytest
+```
+
+```bash
+# macOS or Linux
+MPLBACKEND=Agg python -m pytest
+```

@@ -30,40 +30,28 @@ def test_missing_matplotlib_error(monkeypatch):
         plot_null_distribution(result)
 
 
-def test_plot_marks_observed_and_tail():
+@pytest.mark.parametrize("alternative", ["increase", "decrease"])
+def test_plot_marks_observed_and_highlights_entire_inclusive_tail(alternative):
     pytest.importorskip("matplotlib")
     import matplotlib.pyplot as plt
+    from matplotlib.colors import to_rgba
 
-    result = randomization_test(
-        [Block("a", 4, 2, 2, 1)],
-        alternative="increase",
-    )
+    result = randomization_test([Block("a", 4, 2, 2, 1)], alternative=alternative)
     ax = plot_null_distribution(result)
 
     assert ax.lines
     assert ax.lines[0].get_xdata()[0] == result.distribution.T_obs
     assert len(ax.patches) == len(result.distribution.assignment_counts)
-    bar_colors = {tuple(patch.get_facecolor()) for patch in ax.patches}
-    assert len(bar_colors) >= 2
-    plt.close(ax.figure)
-
-
-def test_plot_highlights_decrease_tail():
-    pytest.importorskip("matplotlib")
-    import matplotlib.pyplot as plt
-    from matplotlib.colors import to_rgba
-
-    result = randomization_test(
-        [Block("a", 4, 2, 2, 1)],
-        alternative="decrease",
-    )
-    ax = plot_null_distribution(result)
-    colors_by_statistic = {
-        int(patch.get_x() + patch.get_width() / 2): tuple(patch.get_facecolor())
-        for patch in ax.patches
-    }
-
-    tail_color = to_rgba("tab:red")
-    assert colors_by_statistic[result.distribution.T_obs] == tail_color
-    assert any(color != tail_color for color in colors_by_statistic.values())
+    expected_tail_color = to_rgba("tab:red")
+    expected_other_color = to_rgba("tab:blue")
+    for patch in ax.patches:
+        statistic = int(patch.get_x() + patch.get_width() / 2)
+        in_tail = (
+            statistic >= result.distribution.T_obs
+            if alternative == "increase"
+            else statistic <= result.distribution.T_obs
+        )
+        assert tuple(patch.get_facecolor()) == (
+            expected_tail_color if in_tail else expected_other_color
+        )
     plt.close(ax.figure)

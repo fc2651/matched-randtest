@@ -335,27 +335,42 @@ def test_csv_workflow_matches_blocks_and_direct_enumeration(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("potential_a", "potential_b", "potential_c", "true_nulls"),
+    ("potential_a", "potential_b", "potential_c", "arm_counts", "true_nulls"),
     [
-        ((0, 1, 0, 1, 0), (0, 1, 0, 1, 0), (0, 1, 0, 1, 0), ("A", "B", "AB")),
-        ((1, 1, 0, 1, 0), (0, 1, 0, 1, 0), (0, 1, 0, 1, 0), ("B",)),
-        ((1, 1, 0, 1, 0), (1, 1, 0, 1, 0), (0, 1, 0, 1, 0), ("AB",)),
+        (
+            (0, 1, 0, 1, 0), (0, 1, 0, 1, 0), (0, 1, 0, 1, 0),
+            (2, 1, 2), ("A", "B", "AB"),
+        ),
+        (
+            (0, 1, 0, 1, 0), (1, 1, 0, 1, 0), (0, 1, 0, 1, 0),
+            (2, 1, 2), ("A",),
+        ),
+        (
+            (1, 1, 0, 1, 0), (0, 1, 0, 1, 0), (0, 1, 0, 1, 0),
+            (2, 1, 2), ("B",),
+        ),
+        (
+            (1, 1, 1, 1, 0, 0, 0, 0, 0), (1, 1, 1, 1, 0, 0, 0, 0, 0),
+            (0, 0, 0, 0, 0, 0, 0, 0, 0), (3, 3, 3), ("AB",),
+        ),
     ],
 )
 def test_gatekeeping_fwer_by_complete_assignment_enumeration(
-    potential_a, potential_b, potential_c, true_nulls
+    potential_a, potential_b, potential_c, arm_counts, true_nulls
 ):
     alpha = Fraction(1, 2)
+    n = len(potential_a)
+    m_a, m_b, m_c = arm_counts
     total = 0
     false_rejections = 0
-    for arm_a in combinations(range(5), 2):
-        remaining = set(range(5)) - set(arm_a)
-        for arm_b in combinations(sorted(remaining), 1):
+    for arm_a in combinations(range(n), m_a):
+        remaining = set(range(n)) - set(arm_a)
+        for arm_b in combinations(sorted(remaining), m_b):
             arm_c = remaining - set(arm_b)
             x_a = sum(potential_a[i] for i in arm_a)
             x_b = sum(potential_b[i] for i in arm_b)
             x_c = sum(potential_c[i] for i in arm_c)
-            block = ThreeArmBlock("a", 5, 2, 1, 2, x_a + x_b + x_c, x_a, x_b, x_c)
+            block = ThreeArmBlock("a", n, m_a, m_b, m_c, x_a + x_b + x_c, x_a, x_b, x_c)
             result = three_arm_gatekeeping_test([block], alpha=alpha)
             decisions = {
                 "A": result.a_vs_c.significant,
@@ -364,5 +379,6 @@ def test_gatekeeping_fwer_by_complete_assignment_enumeration(
             }
             false_rejections += any(decisions[name] for name in true_nulls)
             total += 1
-    assert total == 30
+    assert total == comb(n, m_a) * comb(n - m_a, m_b)
+    assert false_rejections > 0
     assert Fraction(false_rejections, total) <= alpha
