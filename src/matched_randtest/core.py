@@ -83,6 +83,16 @@ def _require_python_int(name: str, value: Any) -> None:
         raise TypeError(f"{name} must be a Python int; booleans and floats are not allowed")
 
 
+def _validate_alpha(alpha: float | Fraction) -> tuple[float | Fraction, float | Fraction]:
+    if isinstance(alpha, bool) or not isinstance(alpha, Real):
+        raise TypeError("alpha must be a real number strictly between 0 and 1")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be strictly between 0 and 1")
+    threshold = Fraction(str(alpha)) if isinstance(alpha, float) else alpha
+    reported = alpha if isinstance(alpha, Fraction) else float(alpha)
+    return threshold, reported
+
+
 def validate_blocks(blocks: Sequence[Block]) -> tuple[Block, ...]:
     """Validate and return an immutable tuple of block records."""
 
@@ -193,10 +203,7 @@ def randomization_test(
 
     if alternative not in ("increase", "decrease"):
         raise ValueError("alternative must be either 'increase' or 'decrease'")
-    if isinstance(alpha, bool) or not isinstance(alpha, Real):
-        raise TypeError("alpha must be a real number strictly between 0 and 1")
-    if not 0 < alpha < 1:
-        raise ValueError("alpha must be strictly between 0 and 1")
+    alpha_threshold, alpha_value = _validate_alpha(alpha)
 
     checked_blocks = validate_blocks(blocks)
     distribution = exact_null_distribution(checked_blocks)
@@ -245,9 +252,7 @@ def randomization_test(
         if all(0 < block.m < block.n for block in checked_blocks)
         else None
     )
-    alpha_threshold = Fraction(str(alpha)) if isinstance(alpha, float) else alpha
     significant = p_value <= alpha_threshold
-    alpha_value = alpha if isinstance(alpha, Fraction) else float(alpha)
     if significant:
         conclusion = (
             f"Reject the global sharp null at alpha={alpha_value} "

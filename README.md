@@ -1,6 +1,15 @@
 # matched-randtest
 
-`matched-randtest` performs exact one-sided randomization tests for a binary outcome in independent matched blocks. It is a `src/`-layout Python package for Python 3.10 or newer.
+`matched-randtest` performs exact randomization tests for a binary outcome in independent matched blocks, including two-arm one-sided tests and a three-arm global test. It is a `src/`-layout Python package for Python 3.10 or newer.
+
+For researchers analyzing binary outcomes from independently randomized,
+fixed-allocation blocks, the package checks participant-level CSV data against
+the declared design and reports exact tests alongside outcome summaries,
+including a three-arm gated workflow. There is overlap with
+[`stats3`](https://github.com/rleyvasal/stats3), which also offers exact
+stratified two-by-two testing; `stats3` is a broader R-style statistics
+toolkit, while this package focuses on the blocked randomization workflows
+described here.
 
 ## Installation
 
@@ -17,6 +26,54 @@ pip install "matched-randtest[plot]@git+https://github.com/fc2651/matched-randte
 The exact statistical core has no third-party runtime dependencies.
 
 ## Worked example
+
+The main example analyzes the **simulated** three-arm diabetes-prevention
+trial in [`examples/simulated_three_arm.csv`](./examples/simulated_three_arm.csv).
+The scenario is informed by the Diabetes Prevention Program trial; the
+[simulation description](#simulated-three-arm-trial) identifies the published
+rates and the assumptions used to generate the data.
+
+The loader checks the declared eight blocks of nine participants with three
+assigned to each arm before running the global and gated pairwise exact tests:
+
+```bash
+python examples/simulated_three_arm.py --alpha 0.05
+```
+
+The script reports arm counts and rates, weighted contrasts, exact p-values,
+and gate-controlled decisions. `--alpha` defaults to 0.05 and affects decisions,
+not the p-values. A/B is not tested unless its gate opens.
+
+```python
+from matched_randtest import load_three_arm_blocks_from_csv, three_arm_gatekeeping_test
+
+block_ids = [f"block-{i}" for i in range(1, 9)]
+blocks = load_three_arm_blocks_from_csv(
+    "examples/simulated_three_arm.csv",
+    id_column="participant_id",
+    block_column="block_id",
+    arm_column="arm",
+    outcome_column="no_diabetes_3y",
+    a_label="lifestyle",
+    b_label="metformin",
+    c_label="placebo",
+    block_sizes={block_id: 9 for block_id in block_ids},
+    arm_counts={block_id: (3, 3, 3) for block_id in block_ids},
+)
+results = three_arm_gatekeeping_test(blocks, alpha=0.05)
+print(results.global_result.p_value, results.global_result.conclusion)
+print(results.a_vs_c.p_value, results.a_vs_c.conclusion)
+print(results.b_vs_c.p_value, results.b_vs_c.conclusion)
+print(results.a_vs_b if results.a_vs_b is not None else "A vs B: not tested")
+```
+
+The `arm_counts` tuples are ordered A, B, C. Block IDs, sizes, and all three
+positive allocation counts must be declared in advance. Missing or extra rows,
+absent or undeclared blocks, and assignment mismatches are rejected rather
+than inferred from the CSV. These checks cannot identify a substitution that
+preserves all counts without an independent participant roster.
+
+## Two-arm worked example
 
 [`examples/simulated_trial.csv`](./examples/simulated_trial.csv) contains
 synthetic 28-day mortality outcomes for 48 hypothetical hospitalized patients
@@ -82,6 +139,117 @@ The original block-summary worked example remains available:
 python examples/worked_example.py
 ```
 
+## Three-arm global and pairwise tests
+
+### Simulated three-arm trial
+
+[`examples/simulated_three_arm.csv`](./examples/simulated_three_arm.csv)
+contains **simulated**, not actual participant, data for a hypothetical
+three-arm diabetes-prevention trial. Recreate it with:
+
+```bash
+python examples/generate_simulated_three_arm.py
+```
+
+The scenario is guided by the Diabetes Prevention Program Research Group,
+[*Reduction in the Incidence of Type 2 Diabetes with Lifestyle Intervention
+or Metformin*](https://pmc.ncbi.nlm.nih.gov/articles/PMC1370926/),
+NEJM 2002;346:393–403, doi:10.1056/NEJMoa012512. The study estimated
+three-year cumulative diabetes incidence of 28.9% for placebo, 21.7% for
+metformin and 14.4% for intensive lifestyle intervention.
+
+The generated dataset is **not** from that study. It assumes eight independent
+blocks of nine people, with exactly three assigned to each of lifestyle (A),
+metformin (B), and placebo (C) by a uniformly sampled within-block allocation.
+Block-specific placebo diabetes risks are `0.200, 0.240, 0.270, 0.289, 0.320,
+0.350, 0.380, 0.263`; their mean is 0.289. Assumed metformin and lifestyle
+risks multiply each block's placebo risk by `217/289` and `144/289`,
+respectively. Those block-level risks, common risk ratios, small sample size,
+and 1:1:1 matched-block design are illustrative assumptions, not study
+estimates for individual blocks or the study's allocation protocol.
+
+Using seed `20261204`, the script randomizes each block and independently
+draws each person's binary three-year outcome conditional on its assigned arm
+and block. The `no_diabetes_3y` column is 1 for no diabetes and 0 for
+diabetes, so a higher rate is favorable. The simulation makes no claims about
+real patients and was not tuned to obtain statistical significance.
+
+For A, B and control C, `three_arm_global_test` tests the global sharp null
+that changing assignment between any of the three arms changes no participant's
+binary outcome. It requires a positive fixed count for **each** arm in **every**
+block; arm counts may differ within and across blocks. Every labeled
+allocation with those counts must be equally likely within a block, with
+independent assignments across blocks. Observed success counts must be feasible
+and sum to the block's total successes.
+
+```python
+from matched_randtest import ThreeArmBlock, three_arm_global_test
+
+blocks = [
+    ThreeArmBlock("one", n=4, m_a=2, m_b=1, m_c=1,
+                  y=2, x_a=1, x_b=1, x_c=0),
+    ThreeArmBlock("two", n=5, m_a=1, m_b=1, m_c=3,
+                  y=2, x_a=0, x_b=1, x_c=1),
+]
+result = three_arm_global_test(blocks, alpha=0.05)
+print(result.observed_a, result.observed_b, result.observed_max)
+print(result.assignment_counts)  # (A-C contrast, B-C contrast) -> integer count
+print(result.tail_assignment_count, result.total_assignment_count)
+print(result.p_value, result.significant, result.conclusion)
+```
+
+For each block, the two contrasts are its A-minus-C and B-minus-C success
+rates, weighted by `n_i / sum(n_i)`. The test statistic is the maximum of
+their sums; its inclusive upper tail tests for an increase in either contrast.
+Joint distribution keys and the p-value are exact `Fraction` values; counts
+are integers. As with the two-arm test, `alpha` only changes the decision.
+
+`three_arm_global_test` alone is a global-null test; it provides no pairwise
+inference. For global-gated pairwise tests, use:
+
+```python
+from matched_randtest import three_arm_gatekeeping_test
+
+tests = three_arm_gatekeeping_test(blocks, alpha=0.05)
+print("Global:", tests.global_result.p_value, tests.global_result.conclusion)
+print("A vs C:", tests.a_vs_c.p_value, tests.a_vs_c.conclusion)
+print("B vs C:", tests.b_vs_c.p_value, tests.b_vs_c.conclusion)
+if tests.a_vs_b is None:
+    print("A vs B: not tested (gate closed)")
+else:
+    print("A vs B:", tests.a_vs_b.p_value, tests.a_vs_b.conclusion)
+```
+
+For A/C and B/C the test holds assignments to the other treatment arm fixed;
+within each block it re-randomizes the two remaining arms with their fixed
+counts. The statistic is the same block-size-weighted within-block rate
+difference used by the global test. Both p-values use inclusive upper tails.
+These p-values are **raw conditional p-values**, not multiplicity-adjusted
+p-values: `eligible` indicates whether the global gate passed, and
+`significant` indicates the gate-controlled decision. The A/B test is only
+computed if the global test and both A/C and B/C tests reject. It holds C
+fixed and uses `min(1, 2 * min(lower_tail, upper_tail))`, with inclusive
+tails, for its exact conservative two-sided p-value. When its gate is closed,
+`a_vs_b` is `None`.
+
+The null for each pair is the **sharp equality** of those two potential
+outcomes for every participant; rejection of a sharp null is not a claim about
+the average effect or about every participant's effect direction. The global
+test assumes the global sharp null, while each conditional pairwise
+distribution does not assume that the excluded arm has no effect.
+Under the stated randomization design, this fixed gatekeeping procedure
+controls strong family-wise error at alpha for these three sharp equality
+nulls: if all are true, any rejection requires a global rejection; if just one
+control comparison is true, rejecting it requires its valid conditional test
+to reject; if A/B alone is true, rejecting it requires its conditional test to
+reject. If A/B and either control comparison are true, all three are true by
+transitivity. This argument does not automatically apply to average-effect or
+directional inequality nulls. A non-rejection is not proof of no effect.
+
+The weighted-rate statistic, required positive arm sizes, conditional
+pairwise tests, and A/B gate intentionally differ from the planned raw-count
+global-null max-statistic extension described in `SPEC.md`.
+
 Participant-level CSV data can be loaded with explicit columns and the
 fixed block size and treated count declared for every block:
 
@@ -127,7 +295,7 @@ Each `Block(n=N, m=m, y=y, x=x)` states that a block has `N` participants, exact
 
 The exact p-value is for Fisher's global sharp null: treatment assignment changes no participant's outcome. It is **not** appropriate for observationally matched data or arbitrary assignment mechanisms. The package does not accept eligibility restrictions, forbidden allocations, non-uniform probabilities, or cross-block balance constraints.
 
-Supported alternatives are:
+Supported two-arm alternatives are:
 
 - `"increase"`: inclusive right tail `T >= T_obs`;
 - `"decrease"`: inclusive left tail `T <= T_obs`.

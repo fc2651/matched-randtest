@@ -3,7 +3,13 @@ from fractions import Fraction
 
 import pytest
 
-from matched_randtest import Block, load_blocks_from_csv, randomization_test
+from matched_randtest import (
+    Block,
+    ThreeArmBlock,
+    load_blocks_from_csv,
+    load_three_arm_blocks_from_csv,
+    randomization_test,
+)
 
 
 def write_csv(tmp_path, text):
@@ -24,6 +30,73 @@ def load(path, block_sizes, treated_counts):
         block_sizes=block_sizes,
         treated_counts=treated_counts,
     )
+
+
+def load_three_arm(path, block_sizes, arm_counts, **kwargs):
+    options = dict(
+        id_column="participant",
+        block_column="block",
+        arm_column="arm",
+        outcome_column="success",
+        a_label="A",
+        b_label="B",
+        c_label="C",
+        block_sizes=block_sizes,
+        arm_counts=arm_counts,
+    )
+    options.update(kwargs)
+    return load_three_arm_blocks_from_csv(path, **options)
+
+
+def test_three_arm_loader_supports_unequal_block_sizes_and_allocations(tmp_path):
+    path = write_csv(
+        tmp_path,
+        "participant,block,arm,success\n"
+        "p1,b1,A,1\np2,b1,B,0\np3,b1,C,1\n"
+        "p4,b2,A,1\np5,b2,A,0\np6,b2,B,1\np7,b2,C,0\np8,b2,C,1\n",
+    )
+    assert load_three_arm(path, {"b1": 3, "b2": 5}, {"b1": (1, 1, 1), "b2": (2, 1, 2)}) == (
+        ThreeArmBlock("b1", 3, 1, 1, 1, 2, 1, 0, 1),
+        ThreeArmBlock("b2", 5, 2, 1, 2, 3, 1, 1, 1),
+    )
+
+
+@pytest.mark.parametrize(
+    ("sizes", "counts", "options", "error"),
+    [
+        ({"b1": True}, {"b1": (1, 1, 1)}, {}, "Python int"),
+        ({"b1": 3}, {"b1": (True, 1, 1)}, {}, "Python int"),
+        ({"b1": 3}, {"b1": (1, 0, 2)}, {}, "positive"),
+        ({"b1": 4}, {"b1": (1, 1, 1)}, {}, "sum to n"),
+        ({"b1": 3}, {"b1": (1, 1)}, {}, "tuple of three"),
+        ({"b1": 3}, {"b2": (1, 1, 1)}, {}, "declarations do not match"),
+        ({"b1": 3}, {"b1": (1, 1, 1)}, {"c_label": "A"}, "distinct"),
+    ],
+)
+def test_three_arm_loader_rejects_invalid_design(tmp_path, sizes, counts, options, error):
+    path = write_csv(tmp_path, "participant,block,arm,success\n")
+    with pytest.raises((TypeError, ValueError), match=error):
+        load_three_arm(path, sizes, counts, **options)
+
+
+@pytest.mark.parametrize(
+    ("rows", "sizes", "counts", "error"),
+    [
+        ("p1,b1,A,1\np1,b1,B,0\n", {"b1": 3}, {"b1": (1, 1, 1)}, "duplicate participant ID"),
+        ("p1,b1,A,\n", {"b1": 3}, {"b1": (1, 1, 1)}, "success.*missing"),
+        ("p1,b1,A,2\n", {"b1": 3}, {"b1": (1, 1, 1)}, "outcome must be"),
+        ("p1,b1,D,1\n", {"b1": 3}, {"b1": (1, 1, 1)}, "arm value"),
+        ("p1,b1,A,1\np2,b1,B,0\n", {"b1": 3}, {"b1": (1, 1, 1)}, "b1.*1 missing"),
+        ("p1,b1,A,1\np2,b1,B,0\np3,b1,C,0\np4,b1,C,0\n", {"b1": 3}, {"b1": (1, 1, 1)}, "b1.*1 extra"),
+        ("p1,b1,A,1\np2,b1,B,0\np3,b1,B,0\n", {"b1": 3}, {"b1": (1, 1, 1)}, "b1.*arm 'B'.*arm 'C'.*found 0"),
+        ("p1,b2,A,1\n", {"b1": 3}, {"b1": (1, 1, 1)}, "undeclared.*b2.*absent.*b1"),
+        ("p1,b1,A\n", {"b1": 3}, {"b1": (1, 1, 1)}, "expected 4 fields"),
+    ],
+)
+def test_three_arm_loader_rejects_invalid_rows(tmp_path, rows, sizes, counts, error):
+    path = write_csv(tmp_path, "participant,block,arm,success\n" + rows)
+    with pytest.raises(ValueError, match=error):
+        load_three_arm(path, sizes, counts)
 
 
 def test_loads_valid_blocks_with_unequal_declared_allocations(tmp_path):

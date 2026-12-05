@@ -10,7 +10,16 @@ from .core import (
     randomization_test,
     validate_blocks,
 )
-from .loader import load_blocks_from_csv
+from .loader import load_blocks_from_csv, load_three_arm_blocks_from_csv
+from .three_arm import (
+    ThreeArmBlock,
+    ThreeArmGatekeepingResult,
+    ThreeArmGlobalResult,
+    ThreeArmPairwiseResult,
+    three_arm_gatekeeping_test,
+    three_arm_global_test,
+    validate_three_arm_blocks,
+)
 
 __all__ = [
     "Block",
@@ -22,4 +31,12 @@ __all__ = [
     "randomization_test",
     "plot_null_distribution",
     "load_blocks_from_csv",
+    "load_three_arm_blocks_from_csv",
+    "ThreeArmBlock",
+    "ThreeArmGatekeepingResult",
+    "ThreeArmGlobalResult",
+    "ThreeArmPairwiseResult",
+    "three_arm_gatekeeping_test",
+    "three_arm_global_test",
+    "validate_three_arm_blocks",
 ]
