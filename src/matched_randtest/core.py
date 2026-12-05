@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from math import comb
 from collections.abc import Hashable, Mapping, Sequence
+from numbers import Real
 from typing import Any
 
 
@@ -41,6 +42,24 @@ class DistributionResult:
 
 
 @dataclass(frozen=True)
+class ResultSummary:
+    """Observed arm rates, pooled and block-standardized differences, and decision."""
+
+    treatment_events: int
+    treatment_total: int
+    treatment_rate: Fraction | None
+    control_events: int
+    control_total: int
+    control_rate: Fraction | None
+    risk_difference: Fraction | None
+    p_value: Fraction
+    alpha: float | Fraction
+    significant: bool
+    conclusion: str
+    standardized_risk_difference: Fraction | None = None
+
+
+@dataclass(frozen=True)
 class TestResult:
     """One-sided exact randomization test result."""
 
@@ -51,6 +70,7 @@ class TestResult:
     total_assignment_count: int
     p_value: Fraction
     method: str
+    summary: ResultSummary | None = None
 
     @property
     def p_value_float(self) -> float:
@@ -163,13 +183,23 @@ def exact_null_distribution(blocks: Sequence[Block]) -> DistributionResult:
 def randomization_test(
     blocks: Sequence[Block],
     alternative: str = "increase",
+    alpha: float | Fraction = 0.05,
 ) -> TestResult:
-    """Run an exact one-sided randomization test under the global sharp null."""
+    """Run an exact one-sided randomization test and summarize the observed arms.
+
+    The alpha threshold affects only the conclusion, never the exact p-value.
+    Float alpha values are compared using their decimal string representation.
+    """
 
     if alternative not in ("increase", "decrease"):
         raise ValueError("alternative must be either 'increase' or 'decrease'")
+    if isinstance(alpha, bool) or not isinstance(alpha, Real):
+        raise TypeError("alpha must be a real number strictly between 0 and 1")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be strictly between 0 and 1")
 
-    distribution = exact_null_distribution(blocks)
+    checked_blocks = validate_blocks(blocks)
+    distribution = exact_null_distribution(checked_blocks)
     if alternative == "increase":
         tail_count = sum(
             count
@@ -185,16 +215,74 @@ def randomization_test(
         )
         tail_description = f"one-sided inclusive left tail: T <= {distribution.T_obs}"
 
+    p_value = Fraction(tail_count, distribution.total_assignment_count)
+    treatment_total = sum(block.m for block in checked_blocks)
+    treatment_events = sum(block.x for block in checked_blocks)
+    control_total = sum(block.n - block.m for block in checked_blocks)
+    control_events = sum(block.y - block.x for block in checked_blocks)
+    treatment_rate = (
+        Fraction(treatment_events, treatment_total) if treatment_total else None
+    )
+    control_rate = Fraction(control_events, control_total) if control_total else None
+    risk_difference = (
+        treatment_rate - control_rate
+        if treatment_rate is not None and control_rate is not None
+        else None
+    )
+    standardized_risk_difference = (
+        sum(
+            (
+                block.n
+                * (
+                    Fraction(block.x, block.m)
+                    - Fraction(block.y - block.x, block.n - block.m)
+                )
+                for block in checked_blocks
+            ),
+            Fraction(0),
+        )
+        / sum(block.n for block in checked_blocks)
+        if all(0 < block.m < block.n for block in checked_blocks)
+        else None
+    )
+    alpha_threshold = Fraction(str(alpha)) if isinstance(alpha, float) else alpha
+    significant = p_value <= alpha_threshold
+    alpha_value = alpha if isinstance(alpha, Fraction) else float(alpha)
+    if significant:
+        conclusion = (
+            f"Reject the global sharp null at alpha={alpha_value} "
+            f"using the {alternative} alternative."
+        )
+    else:
+        conclusion = (
+            f"Do not reject the global sharp null at alpha={alpha_value} "
+            f"using the {alternative} alternative; this is not proof of no effect."
+        )
+
     return TestResult(
         distribution=distribution,
         alternative=alternative,
         tail_description=tail_description,
         tail_assignment_count=tail_count,
         total_assignment_count=distribution.total_assignment_count,
-        p_value=Fraction(tail_count, distribution.total_assignment_count),
+        p_value=p_value,
         method=(
             "Exact design-based randomization test under the global sharp null "
             "that treatment assignment has no effect on outcomes."
+        ),
+        summary=ResultSummary(
+            treatment_events=treatment_events,
+            treatment_total=treatment_total,
+            treatment_rate=treatment_rate,
+            control_events=control_events,
+            control_total=control_total,
+            control_rate=control_rate,
+            risk_difference=risk_difference,
+            p_value=p_value,
+            alpha=alpha_value,
+            significant=significant,
+            conclusion=conclusion,
+            standardized_risk_difference=standardized_risk_difference,
         ),
     )
 

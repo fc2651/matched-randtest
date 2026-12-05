@@ -1,7 +1,7 @@
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations, product
-from math import comb
+from math import comb, nextafter
 
 import pytest
 
@@ -138,3 +138,113 @@ def test_no_success_all_success_and_boundary_assignments():
 def test_rejects_invalid_alternative():
     with pytest.raises(ValueError, match="alternative"):
         randomization_test([Block("a", 2, 1, 1, 1)], alternative="two-sided")
+
+
+def test_result_summary_and_alpha_decision():
+    blocks = [Block("a", 2, 1, 1, 1)]
+    default_result = randomization_test(blocks)
+    boundary_result = randomization_test(blocks, alpha=0.5)
+
+    summary = default_result.summary
+    assert summary is not None
+    assert summary.treatment_events == 1
+    assert summary.treatment_total == 1
+    assert summary.treatment_rate == Fraction(1)
+    assert summary.control_events == 0
+    assert summary.control_total == 1
+    assert summary.control_rate == Fraction(0)
+    assert summary.risk_difference == Fraction(1)
+    assert summary.standardized_risk_difference == Fraction(1)
+    assert summary.p_value == Fraction(1, 2)
+    assert summary.alpha == 0.05
+    assert summary.significant is False
+    assert "not proof of no effect" in summary.conclusion
+
+    boundary_summary = boundary_result.summary
+    assert boundary_summary is not None
+    assert boundary_summary.p_value == default_result.p_value
+    assert boundary_summary.alpha == 0.5
+    assert boundary_summary.significant is True
+    assert "Reject the global sharp null" in boundary_summary.conclusion
+
+
+@pytest.mark.parametrize(
+    ("alpha", "significant"),
+    [
+        (0.3, True),
+        (nextafter(0.3, 0), False),
+        (nextafter(0.3, 1), True),
+        (Fraction(3, 10), True),
+        (Fraction(3, 10) - Fraction(1, 10**18), False),
+    ],
+)
+def test_decimal_alpha_boundary_preserves_exact_p_value(alpha, significant):
+    result = randomization_test([Block("a", 10, 3, 1, 1)], alpha=alpha)
+    assert result.p_value == Fraction(3, 10)
+    assert result.summary is not None
+    assert result.summary.significant is significant
+    assert result.summary.alpha == alpha
+    assert f"alpha={alpha}" in result.summary.conclusion
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [0, 1, -0.1, 1.1, float("nan"), float("inf")],
+)
+def test_rejects_alpha_outside_open_unit_interval(alpha):
+    with pytest.raises(ValueError, match="strictly between 0 and 1"):
+        randomization_test([Block("a", 2, 1, 1, 1)], alpha=alpha)
+
+
+@pytest.mark.parametrize("alpha", [True, "0.05"])
+def test_rejects_non_real_alpha(alpha):
+    with pytest.raises(TypeError, match="alpha must be a real number"):
+        randomization_test([Block("a", 2, 1, 1, 1)], alpha=alpha)
+
+
+def test_summary_marks_unobserved_arm_rate_as_undefined():
+    result = randomization_test([Block("control-only", 2, 0, 1, 0)])
+
+    summary = result.summary
+    assert summary is not None
+    assert summary.treatment_events == 0
+    assert summary.treatment_total == 0
+    assert summary.treatment_rate is None
+    assert summary.control_rate == Fraction(1, 2)
+    assert summary.risk_difference is None
+    assert summary.standardized_risk_difference is None
+
+
+def test_block_standardization_uses_block_size_weights():
+    blocks = [
+        Block("small", n=4, m=1, y=1, x=1),
+        Block("large", n=6, m=3, y=3, x=0),
+    ]
+    result = randomization_test(blocks)
+    summary = result.summary
+    assert summary is not None
+    assert summary.risk_difference == Fraction(-1, 4)
+    assert summary.standardized_risk_difference == Fraction(-1, 5)
+
+
+def test_pooled_difference_can_disagree_with_within_block_differences():
+    blocks = [
+        Block("high-risk", n=4, m=3, y=4, x=3),
+        Block("low-risk", n=6, m=1, y=0, x=0),
+    ]
+    summary = randomization_test(blocks).summary
+    assert summary is not None
+    assert summary.risk_difference == Fraction(7, 12)
+    assert summary.standardized_risk_difference == 0
+
+
+@pytest.mark.parametrize("block", [
+    Block("all-control", n=4, m=0, y=2, x=0),
+    Block("all-treated", n=4, m=4, y=2, x=2),
+])
+def test_standardization_unavailable_if_one_block_lacks_an_arm(block):
+    result = randomization_test([block, Block("mixed", 2, 1, 1, 1)])
+    assert result.summary is not None
+    assert result.summary.risk_difference is not None
+    assert result.summary.standardized_risk_difference is None
+    assert isinstance(result.p_value, Fraction)
