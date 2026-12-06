@@ -2,6 +2,8 @@
 
 `matched-randtest` performs exact randomization tests for a binary outcome in independent matched blocks, including two-arm one-sided tests and a three-arm global test. It is a `src/`-layout Python package for Python 3.10 or newer.
 
+[View the package on PyPI](https://pypi.org/project/matched-randtest/).
+
 For researchers analyzing binary outcomes from independently randomized,
 fixed-allocation blocks, the package checks participant-level CSV data against
 the declared design and reports exact tests alongside outcome summaries,
